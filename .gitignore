@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# macOS
+.DS_Store
+
+# 中间产物：build.py 生成的未压缩 WAV，可随时重新生成
+output/work/
