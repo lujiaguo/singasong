@@ -177,9 +177,49 @@
     body.score-full .score { margin: 0; }
     body.score-full .fs-ball { display: grid; }
   }
+
+  /* ---------- 加载提示 ----------
+     页面把原唱、乐谱和钢琴音频都内嵌在脚本里（约 2.7MB），脚本下载完之前页面不能用，
+     所以先盖一层加载页；乐谱和音频准备好后淡出。 */
+  .loader {
+    position: fixed; inset: 0; z-index: 100; background: var(--bg);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+    transition: opacity .35s ease, visibility .35s;
+  }
+  .loader.done { opacity: 0; visibility: hidden; pointer-events: none; }
+  .loader h2 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: .04em; }
+  .loader p { margin: 0; font-size: 14px; color: var(--muted); }
+  .eq { display: flex; align-items: flex-end; gap: 5px; height: 40px; }
+  .eq i { width: 6px; height: 100%; border-radius: 3px; background: var(--accent); transform-origin: bottom; animation: eq 1s ease-in-out infinite; }
+  .eq i:nth-child(2) { animation-delay: -.8s; }
+  .eq i:nth-child(3) { animation-delay: -.6s; }
+  .eq i:nth-child(4) { animation-delay: -.4s; }
+  .eq i:nth-child(5) { animation-delay: -.2s; }
+  @keyframes eq { 0%, 100% { transform: scaleY(.25); } 50% { transform: scaleY(1); } }
+  /* 切换钢琴声部时的小提示（浏览器里要先解码、混音） */
+  .busy {
+    position: fixed; left: 50%; bottom: calc(var(--bar-h) + 14px + env(safe-area-inset-bottom)); z-index: 20;
+    transform: translate(-50%, 8px); opacity: 0; pointer-events: none;
+    display: flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 999px;
+    background: rgba(34,34,34,.85); color: #fff; font-size: 13px; white-space: nowrap;
+    transition: opacity .2s, transform .2s;
+  }
+  .busy.on { opacity: 1; transform: translate(-50%, 0); }
+  .busy .eq { height: 14px; gap: 2px; }
+  .busy .eq i { width: 3px; background: #fff; }
+  @media (prefers-reduced-motion: reduce) {
+    .eq i { animation-duration: 2.4s; }
+    .loader, .busy { transition: none; }
+  }
 </style>
 </head>
 <body>
+
+<div class="loader" id="loader" role="status" aria-live="polite">
+  <div class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+  <h2>以马内利来临歌</h2>
+  <p id="loaderText">正在加载乐谱和音频…</p>
+</div>
 
 <header>
   <div class="head-inner">
@@ -255,6 +295,8 @@
     <div class="now"><b id="nowMain">未播放</b><span id="nowSub"></span></div>
   </div>
 </div>
+
+<div class="busy" id="busy" role="status" aria-live="polite"><span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span id="busyText"></span></div>
 
 <button class="fs-ball" id="fsBall" title="退出全屏" aria-label="退出全屏"><svg viewBox="0 0 24 24"><path d="M8 4h2v6H4V8h4zm6 0h2v4h4v2h-6zM4 14h6v6H8v-4H4zm10 0h6v2h-4v4h-2z"/></svg></button>
 
@@ -364,6 +406,8 @@
   }
   async function pianoSource() {
     const tracks = await loadPianoTracks();
+    // 下面的混音是同步计算，先让出一帧，好让加载提示画出来
+    await new Promise(r => requestAnimationFrame(() => setTimeout(r)));
     const gain = v => src.part === 'full' ? 1 : v === src.part ? 1 : src.hi ? SOFT : 0;
     const len = Math.max(...VOICES.map(v => tracks[v].length));
     const mix = new Float32Array(len);
@@ -746,7 +790,13 @@
     highlight();
     setNow('未播放', '');
 
-    const url = isPiano() ? await pianoSource() : AUDIO_FILE;
+    let url = AUDIO_FILE;
+    if (isPiano()) {
+      const msg = pianoTracks ? '正在准备钢琴声部…' : '正在解码钢琴音轨…';
+      const lt = $('loaderText'); if (lt) lt.textContent = msg;
+      const stop = keepPosition ? busy(msg) : null;
+      try { url = await pianoSource(); } finally { if (stop) stop(); }
+    }
     if (token !== srcToken) return;   // 期间又切换了音源，以最后一次为准
     pendingSwitch = null;
     audio.src = url;
@@ -817,8 +867,30 @@
     else if (document.body.classList.contains('score-full')) placeBall();
   });
 
+  // ---------- 加载提示 ----------
+  // 切换音源时的小提示：很快完成（< 150ms）就不显示，避免闪一下
+  let busyCount = 0, busyTimer = null;
+  function busy(msg) {
+    busyCount++;
+    $('busyText').textContent = msg;
+    clearTimeout(busyTimer);
+    busyTimer = setTimeout(() => { if (busyCount) $('busy').classList.add('on'); }, 150);
+    return () => { if (--busyCount === 0) { clearTimeout(busyTimer); $('busy').classList.remove('on'); } };
+  }
+  // 脚本能运行，说明内嵌的音频和乐谱都已下载；再等乐谱图解码、首个音源就绪就撤掉加载页
+  function hideLoader() {
+    const el = $('loader');
+    if (!el || el.classList.contains('done')) return;
+    el.classList.add('done');
+    setTimeout(() => el.remove(), 400);
+  }
+  const img = $('scoreImg');
+  const imgReady = img.decode ? img.decode().catch(() => {})
+    : img.complete ? Promise.resolve() : new Promise(r => { img.onload = img.onerror = r; });
+
   setVerse(0);
-  applySource(false);
+  Promise.all([imgReady, applySource(false)]).then(hideLoader, hideLoader);
+  setTimeout(hideLoader, 8000);   // 兜底：无论如何不让加载页一直挡着
 })();
 </script>
 </body>
