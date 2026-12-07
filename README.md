@@ -60,12 +60,14 @@ python3 embed_piano.py  # 把新的钢琴音频写进 index.html
 
 ## 部署
 
-页面是纯静态文件，可以放在任何静态托管上。用 Cloudflare Pages 连接这个仓库时，构建设置如下：
+页面是纯静态文件，可以放在任何静态托管上。仓库里的 `wrangler.jsonc` 用于部署到 Cloudflare Workers：在 Worker 的 **设置 → 构建** 里连接这个仓库，然后按下表填写：
 
 | 设置项 | 填写 |
 |---|---|
-| Production branch | `main` |
-| Build command | `mkdir -p dist && cp index.html dist/` |
-| Build output directory | `dist` |
+| 生产分支 | `main` |
+| 构建命令 | `mkdir -p dist && cp index.html dist/` |
+| 部署命令 | `npx wrangler deploy` |
+| 版本命令 | `npx wrangler versions upload` |
+| 根目录 | `/`（即仓库根目录，留空也可以） |
 
-这样设置后，网站上只有 `index.html` 这一个页面，仓库里的其他文件不会被公开。每次推送到 `main` 都会自动部署。
+构建时只把 `index.html` 拷进 `dist/` 发布，仓库里的其他文件不会被公开。每次推送到 `main` 都会自动部署；推送到其他分支只会上传一个预览版本，不影响正式站点。

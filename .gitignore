@@ -227,3 +227,7 @@ __marimo__/
 
 # 中间产物：build.py 生成的未压缩 WAV，可随时重新生成
 output/work/
+
+# 部署时由构建命令生成
+dist/
+.wrangler/

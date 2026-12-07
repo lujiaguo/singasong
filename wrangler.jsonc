@@ -1,0 +1,9 @@
+// Cloudflare Workers 静态站点配置：只发布 dist/ 里的 index.html
+// 构建命令会先运行：mkdir -p dist && cp index.html dist/
+{
+  "name": "singasong",
+  "compatibility_date": "2026-12-07",
+  "assets": {
+    "directory": "./dist"
+  }
+}
