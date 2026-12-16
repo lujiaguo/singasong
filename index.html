@@ -319,7 +319,9 @@
 
   // 钢琴伴奏（score.py → build.py → embed_piano.py 生成）：♩=72，只弹一遍，三段歌词共用
   const HAS_PIANO = typeof PIANO_FILES !== 'undefined';
-  const PIANO_BEAT = 60 / 72;                     // 一拍的秒数
+  const PIANO_BEAT = 60 / 72;                     // 一拍的秒数（音频里的时间）
+  // 原唱约 ♩≈94，钢琴音频按 ♩=72 渲染；钢琴模式下统一乘这个倍率，让“1×”和原唱同速，其他档位按比例跟着变
+  const PIANO_SPEED = 1.3;
   const PIANO_BEATS = [0, 12, 24, 36, 48, 64];    // 每句起点（拍），都从弱起拍开始
   // 钢琴模式不分段：从头弹到“阿们”，句子统一记为第 1 段（v = 0）
   const IMG_W = 1079, IMG_H = 1588;
@@ -694,7 +696,10 @@
   $('nextBtn').addEventListener('click', () => step(1));
   $('replayBtn').addEventListener('click', replay);
   $('loopBtn').addEventListener('click', toggleLoop);
-  $('rateSel').addEventListener('change', (e) => { audio.playbackRate = audio.defaultPlaybackRate = +e.target.value; });
+  function applyRate() {
+    audio.playbackRate = audio.defaultPlaybackRate = +$('rateSel').value * (isPiano() ? PIANO_SPEED : 1);
+  }
+  $('rateSel').addEventListener('change', applyRate);
 
   // ---------- 标注 / 校准 ----------
   $('editToggle').addEventListener('click', () => {
@@ -800,7 +805,7 @@
     if (token !== srcToken) return;   // 期间又切换了音源，以最后一次为准
     pendingSwitch = null;
     audio.src = url;
-    audio.playbackRate = audio.defaultPlaybackRate = +$('rateSel').value;
+    applyRate();
     // 换音源后回到原来那一句；原来在播放就接着播
     if (keep) audio.addEventListener('loadedmetadata', () => {
       if (wasPlaying) { jumpTo(keep.v, keep.p); return; }
