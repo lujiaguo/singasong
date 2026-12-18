@@ -349,6 +349,7 @@
       <button class="ic play" id="playBtn" title="播放/暂停 (空格)" aria-label="播放"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
       <button class="ic" id="nextBtn" title="下一句 (→)" aria-label="下一句"><svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18V6l8.5 6z"/></svg></button>
       <button class="ic" id="replayBtn" title="重唱本句 (R)" aria-label="重唱本句"><svg viewBox="0 0 24 24"><path d="M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg></button>
+      <button class="ic" id="songLoopBtn" title="单曲循环 (S)：播完从头再播" aria-label="单曲循环" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z"/></svg></button>
     </div>
     <select class="rate" id="rateSel" title="速度" aria-label="速度">
       <option value="0.6">0.6×</option>
@@ -382,6 +383,7 @@
   /* PIANO_FILES_END */
   const STORE_KEY = 'emmanuel-phrase-times-v1';
   const SRC_KEY = 'emmanuel-source-v1';
+  const SONG_LOOP_KEY = 'emmanuel-song-loop-v1';
 
   // 钢琴伴奏（score.py → build.py → embed_piano.py 生成）：♩=72，只弹一遍，三段歌词共用
   const HAS_PIANO = typeof PIANO_FILES !== 'undefined';
@@ -427,6 +429,8 @@
   let current = null;     // 正在播放的句子 {v, p}；前奏时为 {v:-1, p:0}
   let loop = false;
   let loopTarget = null;  // 单句循环锁定的句子
+  let songLoop = false;   // 单曲循环：整首播完后从头再播（单句循环开着时以单句循环为准）
+  try { songLoop = localStorage.getItem(SONG_LOOP_KEY) === '1'; } catch (e) {}
   let editing = false;
   let marking = null;     // 标注进度：已经标到第几个时间点（0..17）
 
@@ -718,7 +722,16 @@
   }
   // timeupdate 每秒只触发约 4 次，播放时再逐帧检查，让循环和换段更准
   function tick() { if (!audio.paused) { checkBounds(); requestAnimationFrame(tick); } }
-  audio.addEventListener('ended', () => { if (loop && loopTarget) jumpTo(loopTarget.v, loopTarget.p); });
+  audio.addEventListener('ended', () => {
+    if (loop && loopTarget) jumpTo(loopTarget.v, loopTarget.p);
+    else if (songLoop && marking === null) restartSong();
+  });
+  // 单曲循环：原唱从 0:00（含前奏）重播；钢琴从第 1 句重弹，照常先打预备拍
+  function restartSong() {
+    if (isPiano()) { jumpTo(0, 0); return; }
+    audio.currentTime = 0;
+    play();
+  }
 
   audio.addEventListener('loadedmetadata', () => {
     $('seek').max = audio.duration;
@@ -762,6 +775,14 @@
   $('nextBtn').addEventListener('click', () => step(1));
   $('replayBtn').addEventListener('click', replay);
   $('loopBtn').addEventListener('click', toggleLoop);
+  function setSongLoop(on) {
+    songLoop = on;
+    try { localStorage.setItem(SONG_LOOP_KEY, on ? '1' : '0'); } catch (e) {}
+    $('songLoopBtn').classList.toggle('on', on);
+    $('songLoopBtn').setAttribute('aria-pressed', on);
+  }
+  setSongLoop(songLoop);
+  $('songLoopBtn').addEventListener('click', () => setSongLoop(!songLoop));
   function applyRate() {
     audio.playbackRate = audio.defaultPlaybackRate = +$('rateSel').value * (isPiano() ? PIANO_SPEED : 1);
   }
@@ -829,6 +850,7 @@
       case 'ArrowRight': e.preventDefault(); step(1); break;
       case 'r': case 'R': replay(); break;
       case 'l': case 'L': toggleLoop(); break;
+      case 's': case 'S': setSongLoop(!songLoop); break;
       case 'Escape': setFull(false); break;
       case 'm': case 'M': mark(); break;
       case '1': case '2': case '3': if (!isPiano()) setVerse(+e.key - 1); break;
