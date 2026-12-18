@@ -189,6 +189,7 @@
   .ic { width: 38px; height: 38px; border: 0; border-radius: 50%; background: transparent; cursor: pointer; display: grid; place-items: center; padding: 0; }
   .ic svg { width: 22px; height: 22px; fill: currentColor; }
   .ic.on { color: var(--accent); background: var(--accent-soft); }
+  .ic.loop-off svg { opacity: .4; }   /* 不循环：图标变淡 */
   .ic.play { width: 42px; height: 42px; background: var(--accent); color: #fff; margin: 0 2px; }
   .ic.play svg { width: 24px; height: 24px; }
   .ic.play.counting { background: #e67e22; font-size: 18px; font-weight: 700; }
@@ -344,12 +345,11 @@
   <input type="range" class="seek" id="seek" min="0" max="179" step="0.1" value="0" aria-label="进度">
   <div class="bar-inner">
     <div class="ctrls">
-      <button class="ic" id="loopBtn" title="单句循环 (L)" aria-label="单句循环"><svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z"/><path d="M11 10.5h1.6V15H11.2v-3.1l-.9.3v-1.1z"/></svg></button>
+      <button class="ic loop-off" id="loopBtn" title="循环：关 (L)" aria-label="循环：关"></button>
       <button class="ic" id="prevBtn" title="上一句 (←)" aria-label="上一句"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6L18 6v12z"/></svg></button>
       <button class="ic play" id="playBtn" title="播放/暂停 (空格)" aria-label="播放"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
       <button class="ic" id="nextBtn" title="下一句 (→)" aria-label="下一句"><svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18V6l8.5 6z"/></svg></button>
       <button class="ic" id="replayBtn" title="重唱本句 (R)" aria-label="重唱本句"><svg viewBox="0 0 24 24"><path d="M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg></button>
-      <button class="ic" id="songLoopBtn" title="单曲循环 (S)：播完从头再播" aria-label="单曲循环" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z"/></svg></button>
     </div>
     <select class="rate" id="rateSel" title="速度" aria-label="速度">
       <option value="0.6">0.6×</option>
@@ -383,7 +383,8 @@
   /* PIANO_FILES_END */
   const STORE_KEY = 'emmanuel-phrase-times-v1';
   const SRC_KEY = 'emmanuel-source-v1';
-  const SONG_LOOP_KEY = 'emmanuel-song-loop-v1';
+  const LOOP_KEY = 'emmanuel-loop-mode-v1';      // 'off' | 'song' | 'line'
+  const OLD_SONG_LOOP_KEY = 'emmanuel-song-loop-v1';  // 旧版单曲循环开关（'1' = 开），读到就迁移过来
 
   // 钢琴伴奏（score.py → build.py → embed_piano.py 生成）：♩=72，只弹一遍，三段歌词共用
   const HAS_PIANO = typeof PIANO_FILES !== 'undefined';
@@ -427,10 +428,11 @@
   let times = loadTimes();
   let verse = 0;          // 当前选中的段落；-1 = 前奏
   let current = null;     // 正在播放的句子 {v, p}；前奏时为 {v:-1, p:0}
-  let loop = false;
+  // 循环模式三选一：off 不循环 / song 单曲循环（播完从头再播）/ line 单句循环
+  let loopMode = 'off';
+  let loop = false;       // = loopMode === 'line'
+  let songLoop = false;   // = loopMode === 'song'
   let loopTarget = null;  // 单句循环锁定的句子
-  let songLoop = false;   // 单曲循环：整首播完后从头再播（单句循环开着时以单句循环为准）
-  try { songLoop = localStorage.getItem(SONG_LOOP_KEY) === '1'; } catch (e) {}
   let editing = false;
   let marking = null;     // 标注进度：已经标到第几个时间点（0..17）
 
@@ -709,6 +711,7 @@
     if (audio.paused) return false;
     const t = audio.currentTime;
     // 单句循环：播到下一句开头就跳回本句开头（钢琴模式会重新打预备拍）
+    if (loop && !loopTarget && current && current.v >= 0) loopTarget = { ...current };
     if (loop && loopTarget) {
       const end = endOf(loopTarget.v, loopTarget.p);
       if (t >= end - 0.15 || t < startOf(loopTarget.v, loopTarget.p) - 0.5) {
@@ -764,25 +767,43 @@
     jumpTo(list[i].v, list[i].p);
   }
   function replay() { if (current) jumpTo(current.v, current.p); else jumpTo(Math.max(0, verse), 0); }
-  function toggleLoop() {
-    loop = !loop;
-    loopTarget = loop && current ? { ...current } : null;
-    $('loopBtn').classList.toggle('on', loop);
+  const ICON_REPEAT = '<path d="M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z"/>';
+  const LOOP_MODES = {
+    off:  { label: '循环：关', icon: ICON_REPEAT },
+    song: { label: '单曲循环：整首播完从头再播', icon: ICON_REPEAT },
+    line: { label: '单句循环', icon: ICON_REPEAT + '<path d="M11 10.5h1.6V15H11.2v-3.1l-.9.3v-1.1z"/>' },
+  };
+  const LOOP_ORDER = ['off', 'song', 'line'];
+  function setLoopMode(m, save = true) {
+    loopMode = LOOP_MODES[m] ? m : 'off';
+    loop = loopMode === 'line';
+    songLoop = loopMode === 'song';
+    loopTarget = loop && current && current.v >= 0 ? { ...current } : null;
+    const b = $('loopBtn'), info = LOOP_MODES[loopMode];
+    b.innerHTML = '<svg viewBox="0 0 24 24">' + info.icon + '</svg>';
+    b.classList.toggle('on', loopMode !== 'off');
+    b.classList.toggle('loop-off', loopMode === 'off');
+    b.title = info.label + ' (L 切换)';
+    b.setAttribute('aria-label', info.label);
+    if (save) try { localStorage.setItem(LOOP_KEY, loopMode); } catch (e) {}
   }
+  // 点一下按 不循环 → 单曲循环 → 单句循环 轮换
+  function toggleLoop() { setLoopMode(LOOP_ORDER[(LOOP_ORDER.indexOf(loopMode) + 1) % LOOP_ORDER.length]); }
+  (function loadLoopMode() {
+    let m = null;
+    try {
+      m = localStorage.getItem(LOOP_KEY);
+      if (!LOOP_MODES[m]) m = localStorage.getItem(OLD_SONG_LOOP_KEY) === '1' ? 'song' : 'off';
+      localStorage.removeItem(OLD_SONG_LOOP_KEY);
+    } catch (e) {}
+    setLoopMode(m || 'off', m != null);
+  })();
 
   $('playBtn').addEventListener('click', togglePlay);
   $('prevBtn').addEventListener('click', () => step(-1));
   $('nextBtn').addEventListener('click', () => step(1));
   $('replayBtn').addEventListener('click', replay);
   $('loopBtn').addEventListener('click', toggleLoop);
-  function setSongLoop(on) {
-    songLoop = on;
-    try { localStorage.setItem(SONG_LOOP_KEY, on ? '1' : '0'); } catch (e) {}
-    $('songLoopBtn').classList.toggle('on', on);
-    $('songLoopBtn').setAttribute('aria-pressed', on);
-  }
-  setSongLoop(songLoop);
-  $('songLoopBtn').addEventListener('click', () => setSongLoop(!songLoop));
   function applyRate() {
     audio.playbackRate = audio.defaultPlaybackRate = +$('rateSel').value * (isPiano() ? PIANO_SPEED : 1);
   }
@@ -804,9 +825,9 @@
     $('markStatus').textContent = `下一句开唱时标记：第 ${v + 1} 段第 ${p + 1} 句「${LYRICS[v][p]}」`;
   }
   $('markStart').addEventListener('click', () => {
-    if (marking !== null) { marking = null; loop = false; $('loopBtn').classList.remove('on'); updateMarkStatus(); return; }
+    if (marking !== null) { marking = null; updateMarkStatus(); return; }
     marking = 0;
-    loop = false; $('loopBtn').classList.remove('on');
+    setLoopMode('off', false);   // 标注时临时关掉循环，不改保存的设置
     audio.currentTime = 0;
     audio.play();
     setVerse(0);
@@ -850,7 +871,6 @@
       case 'ArrowRight': e.preventDefault(); step(1); break;
       case 'r': case 'R': replay(); break;
       case 'l': case 'L': toggleLoop(); break;
-      case 's': case 'S': setSongLoop(!songLoop); break;
       case 'Escape': setFull(false); break;
       case 'm': case 'M': mark(); break;
       case '1': case '2': case '3': if (!isPiano()) setVerse(+e.key - 1); break;
